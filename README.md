@@ -300,3 +300,188 @@ Final Architecture:
                                     ▼
                          Node.js / Express
                          /health → HTTP 200
+
+---
+
+## Password Recovery & Email Setup
+
+The local development environment uses Mailpit to capture password-recovery emails without sending real email.
+
+### Services
+
+| Service | Address | Purpose |
+| --- | --- | --- |
+| Frontend | `http://localhost:5173` | Web application |
+| FastAPI | `http://127.0.0.1:8000` | Backend API |
+| Mailpit UI | `http://localhost:8025` | View development emails |
+| Mailpit SMTP | `localhost:1025` | Local SMTP server |
+| PostgreSQL | `localhost:5432` | Application database |
+
+### Start the services
+
+```powershell
+docker compose up -d
+```
+
+Start the backend from the `backend` directory:
+
+```powershell
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Start the frontend from the `frontend` directory:
+
+```powershell
+bun run dev
+```
+
+### SMTP configuration
+
+The backend `.env` should use Mailpit for local development:
+
+```env
+EMAILS_ENABLED=true
+EMAILS_FROM_EMAIL=test@example.com
+EMAILS_FROM_NAME=AWS Realtime CI/CD
+
+SMTP_HOST=localhost
+SMTP_PORT=1025
+SMTP_TLS=false
+SMTP_SSL=false
+```
+
+**Important:** Mailpit's development SMTP port `1025` is plain SMTP. Do not enable STARTTLS or SSL for this local configuration.
+
+### Password recovery flow
+
+The frontend calls:
+
+```text
+POST /api/v1/password-recovery/{email}
+```
+
+Example:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "http://127.0.0.1:8000/api/v1/password-recovery/admin@example.com"
+```
+
+The backend:
+
+1. Looks up the user by email.
+2. Generates a JWT password-reset token.
+3. Generates the recovery email.
+4. Builds a frontend reset URL.
+5. Sends the email through Mailpit SMTP.
+
+The reset link has this form:
+
+```text
+http://localhost:5173/reset-password?token=<token>
+```
+
+### Password reset flow
+
+The recovery email opens the frontend reset page.
+
+The frontend submits the new password to:
+
+```text
+POST /api/v1/reset-password/
+```
+
+The backend:
+
+1. Verifies the password-reset token.
+2. Extracts the user's email.
+3. Finds the user.
+4. Updates the password.
+5. Returns `Password updated successfully`.
+
+The user can then log in using the new password.
+
+### Important backend files
+
+```text
+backend/app/utils.py
+backend/app/api/routes/login.py
+backend/app/email-templates/reset_password.html
+```
+
+Important functions in `backend/app/utils.py`:
+
+```text
+generate_password_reset_token()
+generate_reset_password_email()
+send_email()
+verify_password_reset_token()
+```
+
+### Check emails in Mailpit
+
+Open the Mailpit UI:
+
+```text
+http://localhost:8025
+```
+
+Or query its API:
+
+```powershell
+Invoke-RestMethod "http://localhost:8025/api/v1/messages"
+```
+
+A successful recovery email should have a subject similar to:
+
+```text
+AWS Realtime CI/CD - Password recovery for user admin@example.com
+```
+
+### SMTP troubleshooting
+
+Check that Mailpit's SMTP port is reachable:
+
+```powershell
+Test-NetConnection 127.0.0.1 -Port 1025
+```
+
+Expected:
+
+```text
+TcpTestSucceeded : True
+```
+
+If password recovery fails, check:
+
+1. Docker and Mailpit are running.
+2. `EMAILS_ENABLED=true`.
+3. `SMTP_HOST=localhost`.
+4. `SMTP_PORT=1025`.
+5. `SMTP_TLS=false`.
+6. `SMTP_SSL=false`.
+7. The user exists in PostgreSQL.
+8. FastAPI is running the current backend code.
+9. The FastAPI terminal for SMTP exceptions.
+10. Mailpit at `http://localhost:8025`.
+
+### Development lesson
+
+For local Mailpit development, the working configuration is:
+
+```env
+SMTP_HOST=localhost
+SMTP_PORT=1025
+SMTP_TLS=false
+SMTP_SSL=false
+```
+
+Enabling STARTTLS against Mailpit's plain SMTP port causes:
+
+```text
+SMTPNotSupportedError: STARTTLS extension not supported by server.
+```
+
+For production, replace these local Mailpit settings with the SMTP provider's documented host, port, authentication, and TLS/SSL configuration.
+
